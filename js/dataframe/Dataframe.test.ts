@@ -2282,6 +2282,42 @@ describe("Dataframe CSV drop", () => {
 		expect(change.mock.calls.at(-1)?.[0].data).toEqual([["Alice", "30"]]);
 	});
 
+	// a quoted empty field is a real record, not a blank line: dropping it
+	// shifts every row after it, while the truly blank line still goes
+	test("keeps a quoted empty record in a single-column CSV", async () => {
+		const { container, listen } = await render(Dataframe, drop_props);
+		await wait();
+		const change = listen("change");
+		const error = listen("error");
+
+		drop_csv(container, 'Notes\nfirst\n""\n\nlast\n');
+		await wait();
+
+		expect(header_texts(container)).toEqual(["Notes"]);
+		expect(error).not.toHaveBeenCalled();
+		expect(change.mock.calls.at(-1)?.[0].data).toEqual([
+			["first"],
+			[""],
+			["last"]
+		]);
+	});
+
+	test("keeps blank lines inside a multiline quoted field", async () => {
+		const { container, listen } = await render(Dataframe, drop_props);
+		await wait();
+		const change = listen("change");
+		const error = listen("error");
+
+		drop_csv(container, 'name,note\nAlice,"line1\n\nline2"\n');
+		await wait();
+
+		expect(header_texts(container)).toEqual(["name", "note"]);
+		expect(error).not.toHaveBeenCalled();
+		expect(change.mock.calls.at(-1)?.[0].data).toEqual([
+			["Alice", "line1\n\nline2"]
+		]);
+	});
+
 	// the name says comma and the header does split on one, but only the tab
 	// splits every line, so the name loses to the file's own shape
 	test("imports a mislabeled CSV whose header holds a tab", async () => {

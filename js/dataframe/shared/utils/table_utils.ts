@@ -50,6 +50,51 @@ export async function copy_table_data(
 	}
 }
 
+// Blank lines have to go before parsing, not after: d3 decodes both a blank
+// line and a quoted empty field (`""`) to the same single empty field, so a
+// post-parse filter cannot tell a real empty record from spacing and drops
+// it. A line is only blank when nothing precedes its newline outside a
+// quoted field, so blank lines inside multiline quoted fields survive, as
+// does a `""` record. Quotes only open a field at its start (line start or
+// right after a separator), matching how d3 reads them.
+function remove_blank_lines(text: string): string {
+	const kept: string[] = [];
+	let in_quotes = false;
+	let field_start = true;
+	let line_start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (in_quotes) {
+			if (char === '"') {
+				if (text[i + 1] === '"') {
+					i++; // escaped quote, still inside the field
+				} else {
+					in_quotes = false;
+				}
+			}
+			continue;
+		}
+		if (char === '"' && field_start) {
+			in_quotes = true;
+			field_start = false;
+		} else if (char === "," || char === "\t") {
+			field_start = true;
+		} else if (char === "\n" || char === "\r") {
+			const line_end = i;
+			if (char === "\r" && text[i + 1] === "\n") i++;
+			if (line_end > line_start) {
+				kept.push(text.slice(line_start, i + 1));
+			}
+			line_start = i + 1;
+			field_start = true;
+		} else {
+			field_start = false;
+		}
+	}
+	if (line_start < text.length) kept.push(text.slice(line_start));
+	return kept.join("");
+}
+
 export async function parse_table_file(
 	file: File
 ): Promise<{ headers: Headers; values: CellValue[][] }> {
@@ -63,15 +108,12 @@ export async function parse_table_file(
 	// field does not throw the detection off.
 	const by_extension = file.name.toLowerCase().endsWith(".tsv") ? "\t" : ",";
 	const candidates = by_extension === "\t" ? ["\t", ","] : [",", "\t"];
+	const cleaned = remove_blank_lines(text);
 	let consistent: string[][] | undefined;
 	let ragged: string[][] | undefined;
 	let unsplit: string[][] | undefined;
 	for (const delimiter of candidates) {
-		// a blank line parses to a single empty field, which both the width
-		// checks below and the caller's ragged check would read as a short row
-		const parsed = dsvFormat(delimiter)
-			.parseRows(text)
-			.filter((row) => row.length > 1 || row[0] !== "");
+		const parsed = dsvFormat(delimiter).parseRows(cleaned);
 		const width = parsed[0]?.length ?? 0;
 		// the extension is first in `candidates`, so this keeps its parse for the
 		// single-column case rather than running it again at the end
